@@ -57,7 +57,7 @@ export function getCustomerMonthDue(
 
   // Previous balance = sum of unpaid due for ALL months BEFORE the selected month
   const priorEntries = entries.filter(
-    (e) => (e.contactId === contact.id || (Boolean(e.contactName && contact.name) && e.contactName!.trim().toLowerCase() === contact.name.trim().toLowerCase())) && e.date.substring(0, 7) < monthKey
+    (e) => e.contactId === contact.id && e.date.substring(0, 7) < monthKey
   );
   const priorPayments = paymentRecords.filter(
     (p) =>
