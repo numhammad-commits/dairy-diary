@@ -216,6 +216,40 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [dailyStatsEntries, periodStart, periodEnd, timeFrame, contacts]
   );
 
+  // Month-to-Date boundaries: 1st of the current calendar month through today, independent
+  // of whatever Daily/Monthly/Yearly period is currently selected above.
+  const mtdStart = `${getDeviceTodayDate().substring(0, 7)}-01`;
+  const mtdEnd = getDeviceTodayDate();
+
+  // Same Type/Shift filter logic as periodMilkEntries, just scoped to MTD's date range
+  // instead of the selected period's.
+  const mtdMilkEntries = useMemo(() => {
+    return entries.filter((entry) => {
+      if (entry.date < mtdStart || entry.date > mtdEnd) return false;
+      if (typeFilter === 'buy' && getEntryRole(entry) !== 'seller') return false;
+      if (typeFilter === 'sell' && getEntryRole(entry) !== 'buyer') return false;
+      if (shiftFilter === 'morning' && entry.shift !== 'morning') return false;
+      if (shiftFilter === 'evening' && entry.shift !== 'evening') return false;
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, mtdStart, mtdEnd, typeFilter, shiftFilter, contacts]);
+
+  // Same Item + Search gating as dailyStatsEntries.
+  const mtdStatsEntries = useMemo(() => {
+    if (itemTypeFilter !== 'all' && itemTypeFilter !== 'milk') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return q ? mtdMilkEntries.filter((e) => e.contactName.toLowerCase().includes(q)) : mtdMilkEntries;
+  }, [mtdMilkEntries, itemTypeFilter, searchQuery]);
+
+  // Reuses the exact same computeBuySellPeriodSummary — only the date range differs from
+  // buySellStats above. Always day-granularity (never monthly-binned, unlike Yearly above).
+  const mtdStats = useMemo(
+    () => computeBuySellPeriodSummary(mtdStatsEntries, mtdStart, mtdEnd, getDeviceTodayDate(), getEntryRole, 'day'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mtdStatsEntries, mtdStart, mtdEnd, contacts]
+  );
+
   // Same date/shift scoping as periodMilkEntries, but never excluded by the
   // Buy/Sell typeFilter tab — Profit & Loss must always see both sides of
   // the ledger regardless of which tab happens to be active.
@@ -963,7 +997,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {showDailyStats && (
                 <>
                   <p className="text-[11px] text-[#55756D] font-semibold mb-2">
-                    Avg/day (
+                    Period Avg/day (
                     {buySellStats.elapsedDays === buySellStats.activeDaysWithEntries
                       ? `${buySellStats.elapsedDays} day${buySellStats.elapsedDays === 1 ? '' : 's'}`
                       : `${buySellStats.elapsedDays} elapsed, ${buySellStats.activeDaysWithEntries} active`}
@@ -1047,6 +1081,76 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
                             ({buySellStats.summaryMarginPct.toFixed(1)}% · Rs
                             {Math.round(buySellStats.summaryMarginAmount).toLocaleString()})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Month-to-Date average — alongside, not replacing, the Period Avg
+                      tiles above. Always day-granularity, independent of the selected
+                      Daily/Monthly/Yearly period. */}
+                  <p className="text-[11px] text-[#55756D] font-semibold mb-2">
+                    Monthly Avg (MTD, {mtdStats.elapsedDays} day{mtdStats.elapsedDays === 1 ? '' : 's'})
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Buy L</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {mtdStats.hasBuyData ? `${mtdStats.totalBuyLiters.toFixed(1)} L` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Sell L</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {mtdStats.hasSellData ? `${mtdStats.totalSellLiters.toFixed(1)} L` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy L/day</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {mtdStats.hasBuyData && mtdStats.avgBuyLitersPerDay !== null
+                          ? `${Math.round(mtdStats.avgBuyLitersPerDay)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell L/day</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {mtdStats.hasSellData && mtdStats.avgSellLitersPerDay !== null
+                          ? `${Math.round(mtdStats.avgSellLitersPerDay)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy Rs/L</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {mtdStats.hasBuyData && mtdStats.avgBuyRate !== null ? `Rs${mtdStats.avgBuyRate.toFixed(1)}` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell Rs/L</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {mtdStats.hasSellData && mtdStats.avgSellRate !== null ? `Rs${mtdStats.avgSellRate.toFixed(1)}` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center col-span-2">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Gross Margin</span>
+                      <span
+                        className={`text-sm font-black block mt-0.5 ${
+                          mtdStats.grossMarginPerLiter !== null && mtdStats.grossMarginPerLiter >= 0
+                            ? 'text-[#0B8F68]'
+                            : 'text-[#E5485D]'
+                        }`}
+                      >
+                        {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.grossMarginPerLiter !== null
+                          ? `Rs${mtdStats.grossMarginPerLiter.toFixed(1)}/L`
+                          : '—'}
+                        {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.summaryMarginPct !== null && (
+                          <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
+                            ({mtdStats.summaryMarginPct.toFixed(1)}% · Rs
+                            {Math.round(mtdStats.summaryMarginAmount).toLocaleString()})
                           </span>
                         )}
                       </span>
