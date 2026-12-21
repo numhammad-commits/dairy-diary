@@ -253,7 +253,7 @@ export function predictDeliveryForDate(
 // NaN/Infinity.
 // =========================================================================
 
-function safeDiv(numerator: number, denominator: number): number | null {
+export function safeDiv(numerator: number, denominator: number): number | null {
   return denominator > 0 ? numerator / denominator : null;
 }
 

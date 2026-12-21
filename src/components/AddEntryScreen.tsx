@@ -12,6 +12,7 @@ import {
 import { Contact, LedgerEntry, ShiftType, MilkType, ProductType, PRODUCT_TYPE_LABELS } from '../types/dairy';
 import { loadPersistedEntries } from '../utils/storage';
 import { getDeviceTodayDate, shiftDateString } from '../utils/formatters';
+import { safeDiv } from '../utils/calculations';
 
 export interface AddEntryContext {
   customer: Contact;
@@ -63,6 +64,12 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
   const [milkType, setMilkType] = useState<'other' | 'buffalo' | 'cow' | 'goat'>(defaultMilkType);
   const [quantity, setQuantity] = useState<string>(defaultQty);
   const [rate, setRate] = useState<string>(defaultRate.toString());
+  // Total is now user-editable (Total-first entry mode). `lastEdited` tracks which of
+  // Rate/Total the user most recently typed into, driving both the helper-text indicator
+  // and which field handleSubmit treats as authoritative. Defaults to 'rate' so the
+  // existing Quantity×Rate behavior is unchanged until the user explicitly edits Total.
+  const [total, setTotal] = useState<string>(((parseFloat(defaultQty) || 0) * defaultRate).toFixed(2));
+  const [lastEdited, setLastEdited] = useState<'rate' | 'total'>('rate');
   const [remarks, setRemarks] = useState<string>('');
   const [photo, setPhoto] = useState<string | null>(null);
 
@@ -73,12 +80,33 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
   const [showDuplicateModal, setShowDuplicateModal] = useState<boolean>(false);
   const [pendingEntryData, setPendingEntryData] = useState<Omit<LedgerEntry, 'id'> | null>(null);
 
-  // Reactive Total Calculation: Quantity × Rate
-  const calculatedTotal = useMemo(() => {
-    const q = parseFloat(quantity) || 0;
+  // Total-first entry mode: editing Quantity or Rate always recomputes Total (existing
+  // behavior); editing Total always recomputes Rate (new). safeDiv zero-guards the
+  // division when Quantity is 0/empty instead of producing NaN/Infinity.
+  const handleQuantityChange = (value: string) => {
+    setQuantity(value);
+    setLastEdited('rate');
+    const q = parseFloat(value) || 0;
     const r = parseFloat(rate) || 0;
-    return (q * r).toFixed(2);
-  }, [quantity, rate]);
+    setTotal((q * r).toFixed(2));
+  };
+
+  const handleRateChange = (value: string) => {
+    setRate(value);
+    setLastEdited('rate');
+    const q = parseFloat(quantity) || 0;
+    const r = parseFloat(value) || 0;
+    setTotal((q * r).toFixed(2));
+  };
+
+  const handleTotalChange = (value: string) => {
+    setTotal(value);
+    setLastEdited('total');
+    const q = parseFloat(quantity) || 0;
+    const t = parseFloat(value) || 0;
+    const computedRate = safeDiv(t, q);
+    setRate(computedRate !== null ? computedRate.toFixed(2) : '0');
+  };
 
   // Date Shift Helpers (Prev / Next Day)
   const handleShiftDay = (delta: number) => {
@@ -99,9 +127,10 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
     }
   }, [date]);
 
-  // Quantity Preset Selector
+  // Quantity Preset Selector — routes through handleQuantityChange so Total recomputes
+  // the same way it would for manual typing.
   const handleSelectPreset = (presetVal: string) => {
-    setQuantity(presetVal);
+    handleQuantityChange(presetVal);
   };
 
   // Helper to execute saving entry
@@ -132,10 +161,26 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
       return;
     }
 
-    const parsedRate = parseFloat(rate);
-    if (isNaN(parsedRate) || parsedRate < 0) {
-      setErrorMessage('Please enter a valid rate.');
-      return;
+    // Total-first entry mode: when Total was the field the user last edited, it is
+    // authoritative (saved exactly, whole-rupee rounded like every other money value in
+    // this app) and Rate is derived from it at full precision via safeDiv — not from the
+    // 2-decimal display string, so rounding never drifts the saved rate. Otherwise, Rate
+    // is authoritative and Total is derived, exactly as before.
+    let finalRate: number;
+    if (lastEdited === 'total') {
+      const parsedTotal = parseFloat(total);
+      if (isNaN(parsedTotal) || parsedTotal < 0) {
+        setErrorMessage('Please enter a valid total amount.');
+        return;
+      }
+      finalRate = safeDiv(parsedTotal, parsedQty) ?? 0;
+    } else {
+      const parsedRate = parseFloat(rate);
+      if (isNaN(parsedRate) || parsedRate < 0) {
+        setErrorMessage('Please enter a valid rate.');
+        return;
+      }
+      finalRate = parsedRate;
     }
 
     // 1. Requirement 3: Check for Duplicate Customer Delivery (same customer, date, shift).
@@ -158,7 +203,10 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
       return;
     }
 
-    const totalAmount = Math.round(parsedQty * parsedRate);
+    // Total is authoritative (and saved exactly, whole-rupee rounded) when the user was
+    // last editing it; otherwise it's derived from Quantity × Rate, unchanged from before.
+    const totalAmount =
+      lastEdited === 'total' ? Math.round(parseFloat(total)) : Math.round(parsedQty * finalRate);
     const isCash = paymentMode === 'cash';
 
     const now = new Date();
@@ -193,14 +241,14 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
             productType,
             productQuantity: parsedQty,
             productUnit,
-            productRate: parsedRate,
+            productRate: finalRate,
           }
         : {
             ...baseEntry,
             entryType: 'milk',
             milkType: milkType as MilkType,
             liters: parsedQty,
-            ratePerLiter: parsedRate,
+            ratePerLiter: finalRate,
           };
 
     // 2. Requirement 2: Warning for Advance/Future Entries
@@ -308,6 +356,8 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   setEntryKind('milk');
                   setQuantity(defaultQty);
                   setRate(defaultRate.toString());
+                  setTotal(((parseFloat(defaultQty) || 0) * defaultRate).toFixed(2));
+                  setLastEdited('rate');
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   entryKind === 'milk' ? 'bg-[#0B8F68] text-white shadow-xs' : 'text-[#55756D] hover:text-[#163B32]'
@@ -321,6 +371,8 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   setEntryKind('product');
                   setQuantity('0.5');
                   setRate('0');
+                  setTotal('0.00');
+                  setLastEdited('rate');
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   entryKind === 'product' ? 'bg-[#0B8F68] text-white shadow-xs' : 'text-[#55756D] hover:text-[#163B32]'
@@ -450,7 +502,7 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   step="0.25"
                   required
                   value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
+                  onChange={(e) => handleQuantityChange(e.target.value)}
                   className="text-xs sm:text-sm font-black text-[#163B32] bg-transparent outline-none mt-0.5"
                 />
               </div>
@@ -465,21 +517,31 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   step="0.5"
                   required
                   value={rate}
-                  onChange={(e) => setRate(e.target.value)}
+                  onChange={(e) => handleRateChange(e.target.value)}
                   className="text-xs sm:text-sm font-black text-[#163B32] bg-transparent outline-none mt-0.5"
                 />
               </div>
 
-              {/* Total (Rs) - Reactively calculated */}
+              {/* Total (Rs) - now editable (Total-first entry mode) */}
               <div className="relative glass-card rounded-2xl px-3 py-2 border border-[#D6E9E1] shadow-xs flex flex-col justify-center">
                 <span className="text-[10px] font-bold text-[#55756D] uppercase tracking-wider block">
                   Total (Rs)
                 </span>
-                <span className="text-xs sm:text-sm font-black text-[#0B9B72] mt-0.5">
-                  {calculatedTotal}
-                </span>
+                <input
+                  type="number"
+                  step="1"
+                  required
+                  value={total}
+                  onChange={(e) => handleTotalChange(e.target.value)}
+                  className="text-xs sm:text-sm font-black text-[#0B9B72] bg-transparent outline-none mt-0.5"
+                />
               </div>
             </div>
+
+            {/* Rate/Total driving indicator — subtle, non-layout-breaking */}
+            <p className="text-[10px] text-[#55756D] font-semibold -mt-2">
+              {lastEdited === 'total' ? 'Editing Total → Rate auto-calculated' : 'Editing Rate → Total auto-calculated'}
+            </p>
 
             {/* Quick Quantity Presets: [250ml] [500ml] [1L] [2L] [5L] (milk only) */}
             {entryKind === 'milk' && (
