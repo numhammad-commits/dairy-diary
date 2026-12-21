@@ -1008,20 +1008,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Buy L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
-                        {buySellStats.hasBuyData ? `${buySellStats.totalBuyLiters.toFixed(1)} L` : '—'}
+                        {buySellStats.hasBuyData ? `${buySellStats.totalBuyLiters.toFixed(2)} L` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Sell L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
-                        {buySellStats.hasSellData ? `${buySellStats.totalSellLiters.toFixed(1)} L` : '—'}
+                        {buySellStats.hasSellData ? `${buySellStats.totalSellLiters.toFixed(2)} L` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy L/day</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
                         {buySellStats.hasBuyData && buySellStats.avgBuyLitersPerDay !== null
-                          ? `${Math.round(buySellStats.avgBuyLitersPerDay)} L`
+                          ? `${buySellStats.avgBuyLitersPerDay.toFixed(2)} L`
                           : '—'}
                       </span>
                     </div>
@@ -1029,7 +1029,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell L/day</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
                         {buySellStats.hasSellData && buySellStats.avgSellLitersPerDay !== null
-                          ? `${Math.round(buySellStats.avgSellLitersPerDay)} L`
+                          ? `${buySellStats.avgSellLitersPerDay.toFixed(2)} L`
                           : '—'}
                       </span>
                     </div>
@@ -1053,7 +1053,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy Rs/L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
                         {buySellStats.hasBuyData && buySellStats.avgBuyRate !== null
-                          ? `Rs${buySellStats.avgBuyRate.toFixed(1)}`
+                          ? `Rs${buySellStats.avgBuyRate.toFixed(2)}`
                           : '—'}
                       </span>
                     </div>
@@ -1061,7 +1061,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell Rs/L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
                         {buySellStats.hasSellData && buySellStats.avgSellRate !== null
-                          ? `Rs${buySellStats.avgSellRate.toFixed(1)}`
+                          ? `Rs${buySellStats.avgSellRate.toFixed(2)}`
                           : '—'}
                       </span>
                     </div>
@@ -1075,7 +1075,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         }`}
                       >
                         {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.grossMarginPerLiter !== null
-                          ? `Rs${buySellStats.grossMarginPerLiter.toFixed(1)}/L`
+                          ? `Rs${buySellStats.grossMarginPerLiter.toFixed(2)}/L`
                           : '—'}
                         {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.summaryMarginPct !== null && (
                           <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
@@ -1098,20 +1098,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Buy L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
-                        {mtdStats.hasBuyData ? `${mtdStats.totalBuyLiters.toFixed(1)} L` : '—'}
+                        {mtdStats.hasBuyData ? `${mtdStats.totalBuyLiters.toFixed(2)} L` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Sell L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
-                        {mtdStats.hasSellData ? `${mtdStats.totalSellLiters.toFixed(1)} L` : '—'}
+                        {mtdStats.hasSellData ? `${mtdStats.totalSellLiters.toFixed(2)} L` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy L/day</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
                         {mtdStats.hasBuyData && mtdStats.avgBuyLitersPerDay !== null
-                          ? `${Math.round(mtdStats.avgBuyLitersPerDay)} L`
+                          ? `${mtdStats.avgBuyLitersPerDay.toFixed(2)} L`
                           : '—'}
                       </span>
                     </div>
@@ -1119,20 +1119,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell L/day</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
                         {mtdStats.hasSellData && mtdStats.avgSellLitersPerDay !== null
-                          ? `${Math.round(mtdStats.avgSellLitersPerDay)} L`
+                          ? `${mtdStats.avgSellLitersPerDay.toFixed(2)} L`
                           : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy Rs/L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
-                        {mtdStats.hasBuyData && mtdStats.avgBuyRate !== null ? `Rs${mtdStats.avgBuyRate.toFixed(1)}` : '—'}
+                        {mtdStats.hasBuyData && mtdStats.avgBuyRate !== null ? `Rs${mtdStats.avgBuyRate.toFixed(2)}` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell Rs/L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
-                        {mtdStats.hasSellData && mtdStats.avgSellRate !== null ? `Rs${mtdStats.avgSellRate.toFixed(1)}` : '—'}
+                        {mtdStats.hasSellData && mtdStats.avgSellRate !== null ? `Rs${mtdStats.avgSellRate.toFixed(2)}` : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center col-span-2">
@@ -1145,7 +1145,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         }`}
                       >
                         {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.grossMarginPerLiter !== null
-                          ? `Rs${mtdStats.grossMarginPerLiter.toFixed(1)}/L`
+                          ? `Rs${mtdStats.grossMarginPerLiter.toFixed(2)}/L`
                           : '—'}
                         {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.summaryMarginPct !== null && (
                           <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
@@ -1165,9 +1165,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             {buySellStats.binBy === 'month' ? getFullMonthDisplay(d.date) : formatShortDay(d.date)}
                           </span>
                           <span className="text-[10px]">
-                            <span className="text-amber-700">B:{d.buyLiters.toFixed(1)}L</span>
+                            <span className="text-amber-700">B:{d.buyLiters.toFixed(2)}L</span>
                             {' · '}
-                            <span className="text-[#1597E5]">S:{d.sellLiters.toFixed(1)}L</span>
+                            <span className="text-[#1597E5]">S:{d.sellLiters.toFixed(2)}L</span>
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[#55756D] font-semibold mt-0.5">
@@ -1177,12 +1177,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             {d.sellPctOfPeriod !== null ? `${d.sellPctOfPeriod.toFixed(0)}% sell` : '— sell'}
                           </span>
                           <span>
-                            {d.avgBuyRate !== null ? `Rs${d.avgBuyRate.toFixed(0)}` : '—'}
+                            {d.avgBuyRate !== null ? `Rs${d.avgBuyRate.toFixed(2)}` : '—'}
                             {' / '}
-                            {d.avgSellRate !== null ? `Rs${d.avgSellRate.toFixed(0)}` : '—'}
+                            {d.avgSellRate !== null ? `Rs${d.avgSellRate.toFixed(2)}` : '—'}
                             {' · '}
                             {d.grossMarginPerLiter !== null
-                              ? `${d.grossMarginPerLiter >= 0 ? '+' : ''}Rs${d.grossMarginPerLiter.toFixed(1)}/L`
+                              ? `${d.grossMarginPerLiter >= 0 ? '+' : ''}Rs${d.grossMarginPerLiter.toFixed(2)}/L`
                               : '—'}
                             {d.marginPct !== null ? ` (${d.marginPct.toFixed(0)}%)` : ''}
                           </span>
