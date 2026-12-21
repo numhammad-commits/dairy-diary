@@ -13,6 +13,7 @@ import {
 import { Contact, LedgerEntry, ShiftType, MilkType } from '../types/dairy';
 import { shiftDateString } from '../utils/formatters';
 import { loadPersistedEntries } from '../utils/storage';
+import { safeDiv } from '../utils/calculations';
 
 // Shared hardware-back-button stack (same helper duplicated in App.tsx and
 // ContactDetailModal.tsx).
@@ -49,6 +50,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
       milkType: (entry.milkType || 'other') as 'other' | 'buffalo' | 'cow',
       quantity: entry.liters.toString(),
       rate: entry.ratePerLiter.toString(),
+      total: (entry.liters * entry.ratePerLiter).toFixed(2),
       remarks: entry.notes || '',
       photo: null as string | null,
     };
@@ -62,6 +64,15 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
   const [milkType, setMilkType] = useState<'other' | 'buffalo' | 'cow'>(initialData.milkType);
   const [quantity, setQuantity] = useState<string>(initialData.quantity);
   const [rate, setRate] = useState<string>(initialData.rate);
+  // Total is now user-editable (same 3-field auto-calc model as Add Entry). `manualFields`
+  // tracks the last two fields the user touched; the field left out is auto-recomputed.
+  // Starts with Liters+Rate manual (Total auto) — i.e. the ORIGINAL Qty×Rate read-only
+  // behavior — until the user explicitly edits Total or uses Total+Rate to derive Liters.
+  type EntryField = 'liters' | 'rate' | 'total';
+  const ENTRY_FIELDS: EntryField[] = ['liters', 'rate', 'total'];
+  const [total, setTotal] = useState<string>(initialData.total);
+  const [manualFields, setManualFields] = useState<EntryField[]>(['liters', 'rate']);
+  const autoField = ENTRY_FIELDS.find((f) => !manualFields.includes(f))!;
   const [remarks, setRemarks] = useState<string>(initialData.remarks);
   const [photo, setPhoto] = useState<string | null>(initialData.photo);
 
@@ -71,12 +82,32 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showDuplicateModal, setShowDuplicateModal] = useState<boolean>(false);
 
-  // Reactive Total Calculation: Quantity × Rate
-  const calculatedTotal = useMemo(() => {
-    const q = parseFloat(quantity) || 0;
-    const r = parseFloat(rate) || 0;
-    return (q * r).toFixed(2);
-  }, [quantity, rate]);
+  // Generalized 3-field auto-calc — identical model to AddEntryScreen's: editing any ONE
+  // of Liters/Rate/Total marks it manual and recomputes whichever field falls out of the
+  // last-two-manually-edited set. safeDiv zero-guards every division.
+  const handleFieldChange = (field: EntryField, value: string) => {
+    if (field === 'liters') setQuantity(value);
+    if (field === 'rate') setRate(value);
+    if (field === 'total') setTotal(value);
+
+    const updatedManual = [...manualFields.filter((f) => f !== field), field].slice(-2) as EntryField[];
+    setManualFields(updatedManual);
+    const newAutoField = ENTRY_FIELDS.find((f) => !updatedManual.includes(f))!;
+
+    const litersVal = field === 'liters' ? parseFloat(value) || 0 : parseFloat(quantity) || 0;
+    const rateVal = field === 'rate' ? parseFloat(value) || 0 : parseFloat(rate) || 0;
+    const totalVal = field === 'total' ? parseFloat(value) || 0 : parseFloat(total) || 0;
+
+    if (newAutoField === 'total') {
+      setTotal((litersVal * rateVal).toFixed(2));
+    } else if (newAutoField === 'rate') {
+      const r = safeDiv(totalVal, litersVal);
+      setRate(r !== null ? r.toFixed(2) : '0');
+    } else {
+      const l = safeDiv(totalVal, rateVal);
+      setQuantity(l !== null ? l.toFixed(2) : '0');
+    }
+  };
 
   // Dirty State Detection
   const isDirty = useMemo(() => {
@@ -88,6 +119,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
       milkType !== initialData.milkType ||
       quantity !== initialData.quantity ||
       rate !== initialData.rate ||
+      total !== initialData.total ||
       remarks !== initialData.remarks ||
       photo !== initialData.photo
     );
@@ -99,6 +131,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
     milkType,
     quantity,
     rate,
+    total,
     remarks,
     photo,
     initialData,
@@ -174,6 +207,9 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
   // Presets Click Handler
   const handleSelectPreset = (presetVal: string) => {
     setQuantity(presetVal);
+    setManualFields(['liters', 'rate']);
+    const r = parseFloat(rate) || 0;
+    setTotal(((parseFloat(presetVal) || 0) * r).toFixed(2));
   };
 
   // Submit & Update Entry
@@ -187,10 +223,30 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
       return;
     }
 
-    const parsedRate = parseFloat(rate);
-    if (isNaN(parsedRate) || parsedRate < 0) {
+    const parsedRateInput = parseFloat(rate);
+    const parsedTotalInput = parseFloat(total);
+    if (autoField !== 'rate' && (isNaN(parsedRateInput) || parsedRateInput < 0)) {
       setErrorMessage('Please enter a valid milk rate.');
       return;
+    }
+    if (autoField !== 'total' && (isNaN(parsedTotalInput) || parsedTotalInput < 0)) {
+      setErrorMessage('Please enter a valid total amount.');
+      return;
+    }
+
+    // Whichever field is auto-calculated is re-derived here at full precision from the
+    // other two raw parsed values — never from its own truncated 2-decimal display string.
+    let finalRate: number;
+    let finalTotalRaw: number;
+    if (autoField === 'rate') {
+      finalRate = safeDiv(parsedTotalInput, parsedQty) ?? 0;
+      finalTotalRaw = parsedTotalInput;
+    } else if (autoField === 'total') {
+      finalRate = parsedRateInput;
+      finalTotalRaw = parsedQty * parsedRateInput;
+    } else {
+      finalRate = parsedRateInput;
+      finalTotalRaw = parsedTotalInput;
     }
 
     // Exact-match duplicate guard (contactId + date + shift), excluding this entry itself.
@@ -204,7 +260,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
       return;
     }
 
-    const totalAmount = Math.round(parsedQty * parsedRate);
+    const totalAmount = Math.round(finalTotalRaw);
     const isCash = paymentMode === 'cash';
 
     const updatedEntry: LedgerEntry = {
@@ -213,7 +269,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
       shift,
       milkType: milkType as MilkType,
       liters: parsedQty,
-      ratePerLiter: parsedRate,
+      ratePerLiter: finalRate,
       totalAmount,
       receivedAmount: isCash ? totalAmount : 0,
       dueAmount: isCash ? 0 : totalAmount,
@@ -435,7 +491,7 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
                 step="0.25"
                 required
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                onChange={(e) => handleFieldChange('liters', e.target.value)}
                 className="text-xs sm:text-sm font-black text-slate-900 bg-transparent outline-none mt-0.5"
               />
             </div>
@@ -450,21 +506,33 @@ export const EditEntryScreen: React.FC<EditEntryScreenProps> = ({
                 step="0.5"
                 required
                 value={rate}
-                onChange={(e) => setRate(e.target.value)}
+                onChange={(e) => handleFieldChange('rate', e.target.value)}
                 className="text-xs sm:text-sm font-black text-slate-900 bg-transparent outline-none mt-0.5"
               />
             </div>
 
-            {/* Total (Rs) - Reactively calculated */}
+            {/* Total (Rs) - now editable, same 3-field auto-calc as Add Entry */}
             <div className="relative glass-card bg-white rounded-2xl px-3 py-2 border border-[#D6E9E1] shadow-xs flex flex-col justify-center">
               <span className="text-[10px] font-bold text-[#55756D] uppercase tracking-wider block">
                 Total (Rs)
               </span>
-              <span className="text-xs sm:text-sm font-black text-[#0B9B72] mt-0.5 font-mono">
-                {calculatedTotal}
-              </span>
+              <input
+                type="number"
+                step="1"
+                required
+                value={total}
+                onChange={(e) => handleFieldChange('total', e.target.value)}
+                className="text-xs sm:text-sm font-black text-[#0B9B72] bg-transparent outline-none mt-0.5"
+              />
             </div>
           </div>
+
+          {/* Rate/Total driving indicator — subtle, non-layout-breaking */}
+          <p className="text-[10px] text-[#55756D] font-semibold -mt-2">
+            {autoField === 'total' && `Auto: Total = Rs${total}`}
+            {autoField === 'rate' && `Auto: Rate = Rs${rate}/L`}
+            {autoField === 'liters' && `Auto: Liters = ${quantity} L`}
+          </p>
 
           {/* Quick Quantity Presets: [250ml] [500ml] [1L] [2L] [5L] */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">

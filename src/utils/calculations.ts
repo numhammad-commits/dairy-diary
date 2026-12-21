@@ -303,6 +303,8 @@ export interface BuySellPeriodSummary {
   activeDaysWithEntries: number; // distinct calendar days (never months) with at least one entry in the period
   avgBuyLitersPerDay: number | null;
   avgSellLitersPerDay: number | null;
+  avgBuyLitersPerActiveDay: number | null;
+  avgSellLitersPerActiveDay: number | null;
   overallBuyPct: number | null; // totalBuyL / (totalBuyL + totalSellL) * 100
   overallSellPct: number | null;
   avgBuyRate: number | null; // totalBuyAmount / totalBuyLiters
@@ -390,9 +392,17 @@ export function computeBuySellPeriodSummary(
 
   // Distinct calendar DAYS (never months, regardless of binBy) with at least one entry
   // in the period — this is what "active days" means for the Avg/day label.
+  // buyActiveDays/sellActiveDays are role-specific (a day can be active for one side but
+  // not the other) — used as the denominator for the per-active-day averages below, so a
+  // Buy-only day and a Sell-only day don't get lumped into one combined count.
   let activeDaysWithEntries = 0;
-  byDate.forEach((_entries, dateStr) => {
-    if (dateStr >= periodStart && dateStr <= periodEnd) activeDaysWithEntries++;
+  let buyActiveDays = 0;
+  let sellActiveDays = 0;
+  byDate.forEach((entriesForDate, dateStr) => {
+    if (dateStr < periodStart || dateStr > periodEnd) return;
+    activeDaysWithEntries++;
+    if (entriesForDate.some((e) => getRole(e) === 'seller')) buyActiveDays++;
+    if (entriesForDate.some((e) => getRole(e) === 'buyer')) sellActiveDays++;
   });
 
   const hasBuyData = totalBuyLiters > 0;
@@ -427,6 +437,8 @@ export function computeBuySellPeriodSummary(
   const elapsedDays = getElapsedDaysInPeriod(periodStart, periodEnd, today);
   const avgBuyLitersPerDay = safeDiv(totalBuyLiters, elapsedDays);
   const avgSellLitersPerDay = safeDiv(totalSellLiters, elapsedDays);
+  const avgBuyLitersPerActiveDay = safeDiv(totalBuyLiters, buyActiveDays);
+  const avgSellLitersPerActiveDay = safeDiv(totalSellLiters, sellActiveDays);
   const totalLiters = totalBuyLiters + totalSellLiters;
   const overallBuyPct = totalLiters > 0 ? (totalBuyLiters / totalLiters) * 100 : null;
   const overallSellPct = totalLiters > 0 ? (totalSellLiters / totalLiters) * 100 : null;
@@ -449,6 +461,8 @@ export function computeBuySellPeriodSummary(
     activeDaysWithEntries,
     avgBuyLitersPerDay,
     avgSellLitersPerDay,
+    avgBuyLitersPerActiveDay,
+    avgSellLitersPerActiveDay,
     overallBuyPct,
     overallSellPct,
     avgBuyRate,
@@ -456,5 +470,99 @@ export function computeBuySellPeriodSummary(
     grossMarginPerLiter,
     summaryMarginAmount,
     summaryMarginPct,
+  };
+}
+
+export interface BuySellBasisAverages {
+  basisDate: string;
+  elapsedDays: number;
+  activeDaysWithEntries: number;
+  totalBuyLiters: number;
+  totalSellLiters: number;
+  totalBuyAmount: number;
+  totalSellAmount: number;
+  hasBuyData: boolean;
+  hasSellData: boolean;
+  avgBuyLitersPerElapsedDay: number | null;
+  avgSellLitersPerElapsedDay: number | null;
+  avgBuyLitersPerActiveDay: number | null;
+  avgSellLitersPerActiveDay: number | null;
+  avgBuyRate: number | null;
+  avgSellRate: number | null;
+  grossMarginPerLiter: number | null;
+  marginPct: number | null;
+  marginAmount: number;
+}
+
+/**
+ * Buy/Sell averages/rates/margin scoped to entries dated on or before `basisDate` —
+ * independent of computeBuySellPeriodSummary's full-period totals and daily breakdown.
+ * Powers the Reports "Average basis" toggle (Present-today vs Up-to-latest-entry-date).
+ */
+export function computeBuySellBasisAverages(
+  milkEntries: LedgerEntry[],
+  periodStart: string,
+  basisDate: string,
+  getRole: (entry: LedgerEntry) => 'buyer' | 'seller'
+): BuySellBasisAverages {
+  const scoped = milkEntries.filter((e) => e.date <= basisDate);
+
+  let totalBuyLiters = 0;
+  let totalSellLiters = 0;
+  let totalBuyAmount = 0;
+  let totalSellAmount = 0;
+  const activeDates = new Set<string>();
+  const buyActiveDates = new Set<string>();
+  const sellActiveDates = new Set<string>();
+
+  scoped.forEach((e) => {
+    activeDates.add(e.date);
+    if (getRole(e) === 'seller') {
+      totalBuyLiters += e.liters;
+      totalBuyAmount += e.totalAmount;
+      buyActiveDates.add(e.date);
+    } else {
+      totalSellLiters += e.liters;
+      totalSellAmount += e.totalAmount;
+      sellActiveDates.add(e.date);
+    }
+  });
+
+  const hasBuyData = totalBuyLiters > 0;
+  const hasSellData = totalSellLiters > 0;
+  const elapsedDays = getElapsedDaysInPeriod(periodStart, basisDate, basisDate);
+  const activeDaysWithEntries = activeDates.size;
+  const avgBuyLitersPerElapsedDay = safeDiv(totalBuyLiters, elapsedDays);
+  const avgSellLitersPerElapsedDay = safeDiv(totalSellLiters, elapsedDays);
+  const avgBuyLitersPerActiveDay = safeDiv(totalBuyLiters, buyActiveDates.size);
+  const avgSellLitersPerActiveDay = safeDiv(totalSellLiters, sellActiveDates.size);
+  const avgBuyRate = safeDiv(totalBuyAmount, totalBuyLiters);
+  const avgSellRate = safeDiv(totalSellAmount, totalSellLiters);
+  const grossMarginPerLiter = avgBuyRate !== null && avgSellRate !== null ? avgSellRate - avgBuyRate : null;
+  const marginAmount = totalSellAmount - totalBuyAmount;
+  const marginPct =
+    grossMarginPerLiter !== null && avgBuyRate !== null && avgBuyRate > 0
+      ? (grossMarginPerLiter / avgBuyRate) * 100
+      : null;
+
+  return {
+    basisDate,
+    elapsedDays,
+    activeDaysWithEntries,
+    totalBuyLiters,
+    totalSellLiters,
+    totalBuyAmount,
+    totalSellAmount,
+    hasBuyData,
+    hasSellData,
+    avgBuyLitersPerElapsedDay,
+    avgSellLitersPerElapsedDay,
+    avgBuyLitersPerActiveDay,
+    avgSellLitersPerActiveDay,
+    avgBuyRate,
+    avgSellRate,
+    grossMarginPerLiter,
+    marginPct,
+    marginAmount,
   };
 }

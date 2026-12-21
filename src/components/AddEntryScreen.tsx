@@ -69,7 +69,13 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
   // and which field handleSubmit treats as authoritative. Defaults to 'rate' so the
   // existing Quantity×Rate behavior is unchanged until the user explicitly edits Total.
   const [total, setTotal] = useState<string>(((parseFloat(defaultQty) || 0) * defaultRate).toFixed(2));
-  const [lastEdited, setLastEdited] = useState<'rate' | 'total'>('rate');
+  // Tracks the last TWO fields the user manually edited; the field NOT in this set is
+  // "auto" and gets recomputed from the other two. Starts with Liters+Rate manual (Total
+  // auto) — identical to today's default Qty×Rate→Total behavior.
+  type EntryField = 'liters' | 'rate' | 'total';
+  const ENTRY_FIELDS: EntryField[] = ['liters', 'rate', 'total'];
+  const [manualFields, setManualFields] = useState<EntryField[]>(['liters', 'rate']);
+  const autoField = ENTRY_FIELDS.find((f) => !manualFields.includes(f))!;
   const [remarks, setRemarks] = useState<string>('');
   const [photo, setPhoto] = useState<string | null>(null);
 
@@ -83,30 +89,33 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
   // Total-first entry mode: editing Quantity or Rate always recomputes Total (existing
   // behavior); editing Total always recomputes Rate (new). safeDiv zero-guards the
   // division when Quantity is 0/empty instead of producing NaN/Infinity.
-  const handleQuantityChange = (value: string) => {
-    setQuantity(value);
-    setLastEdited('rate');
-    const q = parseFloat(value) || 0;
-    const r = parseFloat(rate) || 0;
-    setTotal((q * r).toFixed(2));
+  const handleFieldChange = (field: EntryField, value: string) => {
+    if (field === 'liters') setQuantity(value);
+    if (field === 'rate') setRate(value);
+    if (field === 'total') setTotal(value);
+
+    const updatedManual = [...manualFields.filter((f) => f !== field), field].slice(-2) as EntryField[];
+    setManualFields(updatedManual);
+    const newAutoField = ENTRY_FIELDS.find((f) => !updatedManual.includes(f))!;
+
+    const litersVal = field === 'liters' ? parseFloat(value) || 0 : parseFloat(quantity) || 0;
+    const rateVal = field === 'rate' ? parseFloat(value) || 0 : parseFloat(rate) || 0;
+    const totalVal = field === 'total' ? parseFloat(value) || 0 : parseFloat(total) || 0;
+
+    if (newAutoField === 'total') {
+      setTotal((litersVal * rateVal).toFixed(2));
+    } else if (newAutoField === 'rate') {
+      const r = safeDiv(totalVal, litersVal);
+      setRate(r !== null ? r.toFixed(2) : '0');
+    } else {
+      const l = safeDiv(totalVal, rateVal);
+      setQuantity(l !== null ? l.toFixed(2) : '0');
+    }
   };
 
-  const handleRateChange = (value: string) => {
-    setRate(value);
-    setLastEdited('rate');
-    const q = parseFloat(quantity) || 0;
-    const r = parseFloat(value) || 0;
-    setTotal((q * r).toFixed(2));
-  };
-
-  const handleTotalChange = (value: string) => {
-    setTotal(value);
-    setLastEdited('total');
-    const q = parseFloat(quantity) || 0;
-    const t = parseFloat(value) || 0;
-    const computedRate = safeDiv(t, q);
-    setRate(computedRate !== null ? computedRate.toFixed(2) : '0');
-  };
+  const handleQuantityChange = (value: string) => handleFieldChange('liters', value);
+  const handleRateChange = (value: string) => handleFieldChange('rate', value);
+  const handleTotalChange = (value: string) => handleFieldChange('total', value);
 
   // Date Shift Helpers (Prev / Next Day)
   const handleShiftDay = (delta: number) => {
@@ -130,7 +139,10 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
   // Quantity Preset Selector — routes through handleQuantityChange so Total recomputes
   // the same way it would for manual typing.
   const handleSelectPreset = (presetVal: string) => {
-    handleQuantityChange(presetVal);
+    setQuantity(presetVal);
+    setManualFields(['liters', 'rate']);
+    const r = parseFloat(rate) || 0;
+    setTotal(((parseFloat(presetVal) || 0) * r).toFixed(2));
   };
 
   // Helper to execute saving entry
@@ -166,21 +178,30 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
     // this app) and Rate is derived from it at full precision via safeDiv — not from the
     // 2-decimal display string, so rounding never drifts the saved rate. Otherwise, Rate
     // is authoritative and Total is derived, exactly as before.
+    const parsedRateInput = parseFloat(rate);
+    const parsedTotalInput = parseFloat(total);
+    if (autoField !== 'rate' && (isNaN(parsedRateInput) || parsedRateInput < 0)) {
+      setErrorMessage('Please enter a valid rate.');
+      return;
+    }
+    if (autoField !== 'total' && (isNaN(parsedTotalInput) || parsedTotalInput < 0)) {
+      setErrorMessage('Please enter a valid total amount.');
+      return;
+    }
+
+    // Whichever field is auto-calculated is re-derived here at full precision from the
+    // other two raw parsed values — never from its own truncated 2-decimal display string.
     let finalRate: number;
-    if (lastEdited === 'total') {
-      const parsedTotal = parseFloat(total);
-      if (isNaN(parsedTotal) || parsedTotal < 0) {
-        setErrorMessage('Please enter a valid total amount.');
-        return;
-      }
-      finalRate = safeDiv(parsedTotal, parsedQty) ?? 0;
+    let finalTotalRaw: number;
+    if (autoField === 'rate') {
+      finalRate = safeDiv(parsedTotalInput, parsedQty) ?? 0;
+      finalTotalRaw = parsedTotalInput;
+    } else if (autoField === 'total') {
+      finalRate = parsedRateInput;
+      finalTotalRaw = parsedQty * parsedRateInput;
     } else {
-      const parsedRate = parseFloat(rate);
-      if (isNaN(parsedRate) || parsedRate < 0) {
-        setErrorMessage('Please enter a valid rate.');
-        return;
-      }
-      finalRate = parsedRate;
+      finalRate = parsedRateInput;
+      finalTotalRaw = parsedTotalInput;
     }
 
     // 1. Requirement 3: Check for Duplicate Customer Delivery (same customer, date, shift).
@@ -205,8 +226,7 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
 
     // Total is authoritative (and saved exactly, whole-rupee rounded) when the user was
     // last editing it; otherwise it's derived from Quantity × Rate, unchanged from before.
-    const totalAmount =
-      lastEdited === 'total' ? Math.round(parseFloat(total)) : Math.round(parsedQty * finalRate);
+    const totalAmount = Math.round(finalTotalRaw);
     const isCash = paymentMode === 'cash';
 
     const now = new Date();
@@ -357,7 +377,7 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   setQuantity(defaultQty);
                   setRate(defaultRate.toString());
                   setTotal(((parseFloat(defaultQty) || 0) * defaultRate).toFixed(2));
-                  setLastEdited('rate');
+                  setManualFields(['liters', 'rate']);
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   entryKind === 'milk' ? 'bg-[#0B8F68] text-white shadow-xs' : 'text-[#55756D] hover:text-[#163B32]'
@@ -372,7 +392,7 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
                   setQuantity('0.5');
                   setRate('0');
                   setTotal('0.00');
-                  setLastEdited('rate');
+                  setManualFields(['liters', 'rate']);
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   entryKind === 'product' ? 'bg-[#0B8F68] text-white shadow-xs' : 'text-[#55756D] hover:text-[#163B32]'
@@ -540,7 +560,9 @@ export const AddEntryScreen: React.FC<AddEntryContext> = ({
 
             {/* Rate/Total driving indicator — subtle, non-layout-breaking */}
             <p className="text-[10px] text-[#55756D] font-semibold -mt-2">
-              {lastEdited === 'total' ? 'Editing Total → Rate auto-calculated' : 'Editing Rate → Total auto-calculated'}
+              {autoField === 'total' && `Auto: Total = Rs${total}`}
+              {autoField === 'rate' && `Auto: Rate = Rs${rate}/L`}
+              {autoField === 'liters' && `Auto: Liters = ${quantity} L`}
             </p>
 
             {/* Quick Quantity Presets: [250ml] [500ml] [1L] [2L] [5L] (milk only) */}

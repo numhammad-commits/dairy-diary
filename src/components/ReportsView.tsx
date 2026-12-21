@@ -34,7 +34,7 @@ import {
   getDeviceTodayDate,
   getDeviceCurrentMonthKey,
 } from '../utils/formatters';
-import { getCustomerMonthDue, computeBuySellPeriodSummary } from '../utils/calculations';
+import { getCustomerMonthDue, computeBuySellPeriodSummary, computeBuySellBasisAverages } from '../utils/calculations';
 import { generateReportsPdf, ReportsPdfLineItem } from '../utils/pdfGenerator';
 
 interface ReportsViewProps {
@@ -216,6 +216,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [dailyStatsEntries, periodStart, periodEnd, timeFrame, contacts]
   );
 
+  // "Average basis" toggle for the Period section — Present (today) vs Up to latest entry
+  // date. Scoped only to averages/rates/margin; "Total Buy/Sell L" and the daily row list
+  // above always stay full-period (unaffected by this toggle).
+  const [avgBasisMode, setAvgBasisMode] = useState<'present' | 'latest'>('present');
+
+  // Latest entry date actually present in the (period+Type+Shift+Item+Search)-scoped
+  // entries — may be in the future (e.g. a pre-generated next-day route entry).
+  const maxEntryDate = useMemo(() => {
+    if (dailyStatsEntries.length === 0) return getDeviceTodayDate();
+    return dailyStatsEntries.reduce((max, e) => (e.date > max ? e.date : max), dailyStatsEntries[0].date);
+  }, [dailyStatsEntries]);
+
+  const basisDate = useMemo(() => {
+    if (avgBasisMode === 'latest') return maxEntryDate;
+    const today = getDeviceTodayDate();
+    return today < periodEnd ? today : periodEnd;
+  }, [avgBasisMode, maxEntryDate, periodEnd]);
+
+  const basisAverages = useMemo(
+    () => computeBuySellBasisAverages(dailyStatsEntries, periodStart, basisDate, getEntryRole),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dailyStatsEntries, periodStart, basisDate, contacts]
+  );
+
   // Month-to-Date boundaries: 1st of the current calendar month through today, independent
   // of whatever Daily/Monthly/Yearly period is currently selected above.
   const mtdStart = `${getDeviceTodayDate().substring(0, 7)}-01`;
@@ -248,6 +272,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     () => computeBuySellPeriodSummary(mtdStatsEntries, mtdStart, mtdEnd, getDeviceTodayDate(), getEntryRole, 'day'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mtdStatsEntries, mtdStart, mtdEnd, contacts]
+  );
+
+  // Per-liter margin % (matches the Period section's formula) — NOT summaryMarginPct, which
+  // divides total profit Rs by total Buy Rs and blows up when Buy/Sell volumes are mismatched
+  // (e.g. a small lump-sum Buy vs. much larger daily Sell volume).
+  const mtdMarginPct = useMemo(
+    () =>
+      mtdStats.grossMarginPerLiter !== null && mtdStats.avgBuyRate !== null && mtdStats.avgBuyRate > 0
+        ? (mtdStats.grossMarginPerLiter / mtdStats.avgBuyRate) * 100
+        : null,
+    [mtdStats]
   );
 
   // Same date/shift scoping as periodMilkEntries, but never excluded by the
@@ -997,14 +1032,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {showDailyStats && (
                 <>
                   <p className="text-[11px] text-[#55756D] font-semibold mb-2">
-                    Period Avg/day (
-                    {buySellStats.elapsedDays === buySellStats.activeDaysWithEntries
-                      ? `${buySellStats.elapsedDays} day${buySellStats.elapsedDays === 1 ? '' : 's'}`
-                      : `${buySellStats.elapsedDays} elapsed, ${buySellStats.activeDaysWithEntries} active`}
-                    )
+                    Period Totals (Full {timeFrame === 'yearly' ? 'Year' : timeFrame === 'monthly' ? 'Month' : 'Day'})
                   </p>
 
-                  <div className="grid grid-cols-2 gap-2 mb-3">
+                  <div className="grid grid-cols-2 gap-2 mb-2">
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Buy L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
@@ -1015,22 +1046,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Sell L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
                         {buySellStats.hasSellData ? `${buySellStats.totalSellLiters.toFixed(2)} L` : '—'}
-                      </span>
-                    </div>
-                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
-                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy L/day</span>
-                      <span className="text-xs font-black text-amber-700 block mt-0.5">
-                        {buySellStats.hasBuyData && buySellStats.avgBuyLitersPerDay !== null
-                          ? `${buySellStats.avgBuyLitersPerDay.toFixed(2)} L`
-                          : '—'}
-                      </span>
-                    </div>
-                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
-                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell L/day</span>
-                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
-                        {buySellStats.hasSellData && buySellStats.avgSellLitersPerDay !== null
-                          ? `${buySellStats.avgSellLitersPerDay.toFixed(2)} L`
-                          : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
@@ -1049,19 +1064,73 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           : '—'}
                       </span>
                     </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-[11px] text-[#55756D] font-semibold">
+                      Averages — {avgBasisMode === 'latest' ? `Up to ${formatShortDay(basisAverages.basisDate)}` : `Present (${formatShortDay(basisAverages.basisDate)})`}
+                      {' · '}
+                      {basisAverages.elapsedDays === basisAverages.activeDaysWithEntries
+                        ? `${basisAverages.elapsedDays} day${basisAverages.elapsedDays === 1 ? '' : 's'}`
+                        : `${basisAverages.elapsedDays} elapsed, ${basisAverages.activeDaysWithEntries} active`}
+                    </p>
+                    <select
+                      value={avgBasisMode}
+                      onChange={(e) => setAvgBasisMode(e.target.value as 'present' | 'latest')}
+                      aria-label="Average basis selector"
+                      className="text-[10px] font-bold text-[#163B32] bg-white border border-[#D6E9E1] rounded-lg px-1.5 py-1 outline-none cursor-pointer shrink-0"
+                    >
+                      <option value="present">Present (today)</option>
+                      <option value="latest">Up to latest entry</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy L/elapsed day</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {basisAverages.hasBuyData && basisAverages.avgBuyLitersPerElapsedDay !== null
+                          ? `${basisAverages.avgBuyLitersPerElapsedDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell L/elapsed day</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {basisAverages.hasSellData && basisAverages.avgSellLitersPerElapsedDay !== null
+                          ? `${basisAverages.avgSellLitersPerElapsedDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy L/active day</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {basisAverages.hasBuyData && basisAverages.avgBuyLitersPerActiveDay !== null
+                          ? `${basisAverages.avgBuyLitersPerActiveDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell L/active day</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {basisAverages.hasSellData && basisAverages.avgSellLitersPerActiveDay !== null
+                          ? `${basisAverages.avgSellLitersPerActiveDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy Rs/L</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
-                        {buySellStats.hasBuyData && buySellStats.avgBuyRate !== null
-                          ? `Rs${buySellStats.avgBuyRate.toFixed(2)}`
+                        {basisAverages.hasBuyData && basisAverages.avgBuyRate !== null
+                          ? `Rs${basisAverages.avgBuyRate.toFixed(2)}`
                           : '—'}
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell Rs/L</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
-                        {buySellStats.hasSellData && buySellStats.avgSellRate !== null
-                          ? `Rs${buySellStats.avgSellRate.toFixed(2)}`
+                        {basisAverages.hasSellData && basisAverages.avgSellRate !== null
+                          ? `Rs${basisAverages.avgSellRate.toFixed(2)}`
                           : '—'}
                       </span>
                     </div>
@@ -1069,18 +1138,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[9px] font-bold text-[#55756D] uppercase block">Gross Margin</span>
                       <span
                         className={`text-sm font-black block mt-0.5 ${
-                          buySellStats.grossMarginPerLiter !== null && buySellStats.grossMarginPerLiter >= 0
+                          basisAverages.grossMarginPerLiter !== null && basisAverages.grossMarginPerLiter >= 0
                             ? 'text-[#0B8F68]'
                             : 'text-[#E5485D]'
                         }`}
                       >
-                        {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.grossMarginPerLiter !== null
-                          ? `Rs${buySellStats.grossMarginPerLiter.toFixed(2)}/L`
+                        {basisAverages.hasBuyData && basisAverages.hasSellData && basisAverages.grossMarginPerLiter !== null
+                          ? `Rs${basisAverages.grossMarginPerLiter.toFixed(2)}/L`
                           : '—'}
-                        {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.summaryMarginPct !== null && (
+                        {basisAverages.hasBuyData && basisAverages.hasSellData && basisAverages.marginPct !== null && (
                           <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
-                            ({buySellStats.summaryMarginPct.toFixed(1)}% · Rs
-                            {Math.round(buySellStats.summaryMarginAmount).toLocaleString()})
+                            ({basisAverages.marginPct.toFixed(1)}% · Rs
+                            {Math.round(basisAverages.marginAmount).toLocaleString()})
                           </span>
                         )}
                       </span>
@@ -1108,7 +1177,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
-                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy L/day</span>
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy L/elapsed day</span>
                       <span className="text-xs font-black text-amber-700 block mt-0.5">
                         {mtdStats.hasBuyData && mtdStats.avgBuyLitersPerDay !== null
                           ? `${mtdStats.avgBuyLitersPerDay.toFixed(2)} L`
@@ -1116,10 +1185,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       </span>
                     </div>
                     <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
-                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell L/day</span>
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell L/elapsed day</span>
                       <span className="text-xs font-black text-[#1597E5] block mt-0.5">
                         {mtdStats.hasSellData && mtdStats.avgSellLitersPerDay !== null
                           ? `${mtdStats.avgSellLitersPerDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Buy L/active day</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {mtdStats.hasBuyData && mtdStats.avgBuyLitersPerActiveDay !== null
+                          ? `${mtdStats.avgBuyLitersPerActiveDay.toFixed(2)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">MTD Avg Sell L/active day</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {mtdStats.hasSellData && mtdStats.avgSellLitersPerActiveDay !== null
+                          ? `${mtdStats.avgSellLitersPerActiveDay.toFixed(2)} L`
                           : '—'}
                       </span>
                     </div>
@@ -1147,9 +1232,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.grossMarginPerLiter !== null
                           ? `Rs${mtdStats.grossMarginPerLiter.toFixed(2)}/L`
                           : '—'}
-                        {mtdStats.hasBuyData && mtdStats.hasSellData && mtdStats.summaryMarginPct !== null && (
+                        {mtdStats.hasBuyData && mtdStats.hasSellData && mtdMarginPct !== null && (
                           <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
-                            ({mtdStats.summaryMarginPct.toFixed(1)}% · Rs
+                            ({mtdMarginPct.toFixed(1)}% · Rs
                             {Math.round(mtdStats.summaryMarginAmount).toLocaleString()})
                           </span>
                         )}
