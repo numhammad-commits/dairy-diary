@@ -34,7 +34,7 @@ import {
   getDeviceTodayDate,
   getDeviceCurrentMonthKey,
 } from '../utils/formatters';
-import { getCustomerMonthDue } from '../utils/calculations';
+import { getCustomerMonthDue, computeBuySellPeriodSummary } from '../utils/calculations';
 import { generateReportsPdf, ReportsPdfLineItem } from '../utils/pdfGenerator';
 
 interface ReportsViewProps {
@@ -120,6 +120,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [isSharing, setIsSharing] = useState<boolean>(false);
 
+  // "Daily % & Avg (Buy/Sell)" collapsible card — collapsed by default so nothing
+  // changes visually until the user opens it.
+  const [showDailyStats, setShowDailyStats] = useState<boolean>(false);
+
   // Date/Period Navigation
   const handlePrevTime = () => {
     if (timeFrame === 'daily') setSelectedDate((prev) => shiftDateString(prev, -1));
@@ -176,6 +180,41 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, timeFrame, selectedDate, selectedMonth, selectedYear, typeFilter, shiftFilter, contacts]);
+
+  // "Daily % & Avg (Buy/Sell)" — maps the existing Daily/Monthly/Yearly period state
+  // into explicit start/end date strings. Simple UI-state mapping, not financial math,
+  // so it stays here rather than in calculations.ts.
+  const { periodStart, periodEnd } = useMemo(() => {
+    if (timeFrame === 'daily') return { periodStart: selectedDate, periodEnd: selectedDate };
+    if (timeFrame === 'monthly') {
+      const [y, m] = selectedMonth.split('-').map(Number);
+      const lastDay = new Date(y, m, 0).getDate();
+      return { periodStart: `${selectedMonth}-01`, periodEnd: `${selectedMonth}-${String(lastDay).padStart(2, '0')}` };
+    }
+    return { periodStart: `${selectedYear}-01-01`, periodEnd: `${selectedYear}-12-31` };
+  }, [timeFrame, selectedDate, selectedMonth, selectedYear]);
+
+  // periodMilkEntries already applies Period + Type + Shift; this adds Item + Search on
+  // top, specifically for the Daily %/Avg card, per the same filters the Entry List uses.
+  const dailyStatsEntries = useMemo(() => {
+    if (itemTypeFilter !== 'all' && itemTypeFilter !== 'milk') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return q ? periodMilkEntries.filter((e) => e.contactName.toLowerCase().includes(q)) : periodMilkEntries;
+  }, [periodMilkEntries, itemTypeFilter, searchQuery]);
+
+  const buySellStats = useMemo(
+    () =>
+      computeBuySellPeriodSummary(
+        dailyStatsEntries,
+        periodStart,
+        periodEnd,
+        getDeviceTodayDate(),
+        getEntryRole,
+        timeFrame === 'yearly' ? 'month' : 'day'
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dailyStatsEntries, periodStart, periodEnd, timeFrame, contacts]
+  );
 
   // Same date/shift scoping as periodMilkEntries, but never excluded by the
   // Buy/Sell typeFilter tab — Profit & Loss must always see both sides of
@@ -898,6 +937,154 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         </div>
                       );
                     })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Daily % & Avg (Buy/Sell) — collapsible, derived from periodMilkEntries +
+                Item/Search filters (NOT the fixed 7-Day trend above), per the active
+                Daily/Monthly/Yearly period. Collapsed by default. */}
+            <div className="glass-card rounded-2xl p-3.5 border border-[#D6E9E1] shadow-xs mb-3 shrink-0">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-black text-[#163B32] flex items-center gap-1.5">
+                  <PieChart className="w-3.5 h-3.5" /> Daily % &amp; Avg (Buy/Sell)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowDailyStats((s) => !s)}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[#55756D] text-[10px] font-bold transition-colors cursor-pointer"
+                >
+                  {showDailyStats ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {showDailyStats ? 'Hide' : 'Show'}
+                </button>
+              </div>
+
+              {showDailyStats && (
+                <>
+                  <p className="text-[11px] text-[#55756D] font-semibold mb-2">
+                    Avg/day (
+                    {buySellStats.elapsedDays === buySellStats.activeDaysWithEntries
+                      ? `${buySellStats.elapsedDays} day${buySellStats.elapsedDays === 1 ? '' : 's'}`
+                      : `${buySellStats.elapsedDays} elapsed, ${buySellStats.activeDaysWithEntries} active`}
+                    )
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Buy L</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {buySellStats.hasBuyData ? `${buySellStats.totalBuyLiters.toFixed(1)} L` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Total Sell L</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {buySellStats.hasSellData ? `${buySellStats.totalSellLiters.toFixed(1)} L` : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy L/day</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {buySellStats.hasBuyData && buySellStats.avgBuyLitersPerDay !== null
+                          ? `${Math.round(buySellStats.avgBuyLitersPerDay)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell L/day</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {buySellStats.hasSellData && buySellStats.avgSellLitersPerDay !== null
+                          ? `${Math.round(buySellStats.avgSellLitersPerDay)} L`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Overall Buy %</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {buySellStats.hasBuyData && buySellStats.overallBuyPct !== null
+                          ? `${buySellStats.overallBuyPct.toFixed(1)}%`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Overall Sell %</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {buySellStats.hasSellData && buySellStats.overallSellPct !== null
+                          ? `${buySellStats.overallSellPct.toFixed(1)}%`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Buy Rs/L</span>
+                      <span className="text-xs font-black text-amber-700 block mt-0.5">
+                        {buySellStats.hasBuyData && buySellStats.avgBuyRate !== null
+                          ? `Rs${buySellStats.avgBuyRate.toFixed(1)}`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Avg Sell Rs/L</span>
+                      <span className="text-xs font-black text-[#1597E5] block mt-0.5">
+                        {buySellStats.hasSellData && buySellStats.avgSellRate !== null
+                          ? `Rs${buySellStats.avgSellRate.toFixed(1)}`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-center col-span-2">
+                      <span className="text-[9px] font-bold text-[#55756D] uppercase block">Gross Margin</span>
+                      <span
+                        className={`text-sm font-black block mt-0.5 ${
+                          buySellStats.grossMarginPerLiter !== null && buySellStats.grossMarginPerLiter >= 0
+                            ? 'text-[#0B8F68]'
+                            : 'text-[#E5485D]'
+                        }`}
+                      >
+                        {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.grossMarginPerLiter !== null
+                          ? `Rs${buySellStats.grossMarginPerLiter.toFixed(1)}/L`
+                          : '—'}
+                        {buySellStats.hasBuyData && buySellStats.hasSellData && buySellStats.summaryMarginPct !== null && (
+                          <span className="text-[10px] font-bold text-[#55756D] ml-1.5">
+                            ({buySellStats.summaryMarginPct.toFixed(1)}% · Rs
+                            {Math.round(buySellStats.summaryMarginAmount).toLocaleString()})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                    {buySellStats.days.map((d) => (
+                      <div key={d.date} className="glass-tile rounded-xl p-2 border border-[#D6E9E1] text-[11px]">
+                        <div className="flex items-center justify-between font-bold text-[#163B32]">
+                          <span>
+                            {buySellStats.binBy === 'month' ? getFullMonthDisplay(d.date) : formatShortDay(d.date)}
+                          </span>
+                          <span className="text-[10px]">
+                            <span className="text-amber-700">B:{d.buyLiters.toFixed(1)}L</span>
+                            {' · '}
+                            <span className="text-[#1597E5]">S:{d.sellLiters.toFixed(1)}L</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[#55756D] font-semibold mt-0.5">
+                          <span>
+                            {d.buyPctOfPeriod !== null ? `${d.buyPctOfPeriod.toFixed(0)}% buy` : '— buy'}
+                            {' · '}
+                            {d.sellPctOfPeriod !== null ? `${d.sellPctOfPeriod.toFixed(0)}% sell` : '— sell'}
+                          </span>
+                          <span>
+                            {d.avgBuyRate !== null ? `Rs${d.avgBuyRate.toFixed(0)}` : '—'}
+                            {' / '}
+                            {d.avgSellRate !== null ? `Rs${d.avgSellRate.toFixed(0)}` : '—'}
+                            {' · '}
+                            {d.grossMarginPerLiter !== null
+                              ? `${d.grossMarginPerLiter >= 0 ? '+' : ''}Rs${d.grossMarginPerLiter.toFixed(1)}/L`
+                              : '—'}
+                            {d.marginPct !== null ? ` (${d.marginPct.toFixed(0)}%)` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </>
               )}
